@@ -1,0 +1,382 @@
+import { Ionicons } from "@expo/vector-icons";
+import { router, useLocalSearchParams } from "expo-router";
+import React, { useState } from "react";
+import {
+    ScrollView,
+    StyleSheet,
+    Text,
+    TouchableOpacity,
+    View,
+} from "react-native";
+import Animated, { FadeInDown } from "react-native-reanimated";
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+interface WashPackage {
+  id: string;
+  name: string;
+  icon: keyof typeof Ionicons.glyphMap;
+  description: string;
+  duration: string;
+  prices: {
+    sedan: number;
+    suv: number;
+    truck: number;
+    van: number;
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Wash Package Data
+// ---------------------------------------------------------------------------
+
+const WASH_PACKAGES: WashPackage[] = [
+  {
+    id: "basic",
+    name: "Basic Wash",
+    icon: "water",
+    description: "Exterior wash + tire shine",
+    duration: "~20 minutes",
+    prices: { sedan: 40, suv: 50, truck: 55, van: 50 },
+  },
+  {
+    id: "premium",
+    name: "Premium Wash",
+    icon: "sparkles",
+    description: "Full wash + interior vacuum + dashboard",
+    duration: "~35 minutes",
+    prices: { sedan: 70, suv: 85, truck: 90, van: 85 },
+  },
+  {
+    id: "deluxe",
+    name: "Deluxe Detail",
+    icon: "trophy",
+    description: "Complete detail + wax + engine bay",
+    duration: "~50 minutes",
+    prices: { sedan: 120, suv: 150, truck: 170, van: 150 },
+  },
+];
+
+// ---------------------------------------------------------------------------
+// Main Component
+// ---------------------------------------------------------------------------
+
+export default function BayPackageScreen() {
+  const params = useLocalSearchParams<{
+    vehicleType?: string;
+    vehicleName?: string;
+    bayName?: string;
+    bayId?: string;
+  }>();
+
+  const [selectedPackage, setSelectedPackage] = useState<string>("");
+
+  const vehicleType = params.vehicleType || "sedan";
+  const bayName = params.bayName || "Premium Wash Bay";
+
+  const getPrice = (packageId: string): number => {
+    const pkg = WASH_PACKAGES.find((p) => p.id === packageId);
+    return pkg?.prices[vehicleType as keyof typeof pkg.prices] || 0;
+  };
+
+  const handleContinue = () => {
+    if (selectedPackage) {
+      const price = getPrice(selectedPackage);
+      const pkg = WASH_PACKAGES.find((p) => p.id === selectedPackage);
+
+      router.push({
+        pathname: "/baybookings/dateandtime",
+        params: {
+          ...params,
+          packageId: selectedPackage,
+          packageName: pkg?.name,
+          packageDescription: pkg?.description,
+          price: price.toString(),
+        },
+      });
+    }
+  };
+
+  return (
+    <View style={styles.container}>
+      {/* Header */}
+      <Animated.View
+        entering={FadeInDown.duration(300).delay(0)}
+        style={styles.header}
+      >
+        <TouchableOpacity
+          style={styles.backButton}
+          onPress={() => router.back()}
+          activeOpacity={0.7}
+        >
+          <Ionicons name="arrow-back" size={24} color="#000000" />
+        </TouchableOpacity>
+        <View style={styles.headerText}>
+          <Text style={styles.headerTitle}>Choose Your Package</Text>
+          <Text style={styles.headerSubtitle}>
+            {bayName} • {vehicleType}
+          </Text>
+        </View>
+      </Animated.View>
+
+      {/* Content */}
+      <ScrollView
+        style={styles.scrollView}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
+        {WASH_PACKAGES.map((pkg, index) => {
+          const price = getPrice(pkg.id);
+          const isSelected = selectedPackage === pkg.id;
+
+          return (
+            <Animated.View
+              key={pkg.id}
+              entering={FadeInDown.duration(400).delay(100 + index * 100)}
+            >
+              <TouchableOpacity
+                style={[
+                  styles.packageCard,
+                  isSelected && styles.packageCardSelected,
+                ]}
+                onPress={() => setSelectedPackage(pkg.id)}
+                activeOpacity={0.8}
+              >
+                <View style={styles.packageContent}>
+                  <View style={styles.packageTop}>
+                    <View style={styles.packageLeft}>
+                      <View
+                        style={[
+                          styles.packageIcon,
+                          isSelected && styles.packageIconSelected,
+                        ]}
+                      >
+                        <Ionicons
+                          name={pkg.icon}
+                          size={24}
+                          color={isSelected ? "#0099FF" : "#9ca3af"}
+                        />
+                      </View>
+                      <View>
+                        <Text style={styles.packageName}>{pkg.name}</Text>
+                        <Text style={styles.packagePrice}>₵{price}</Text>
+                      </View>
+                    </View>
+
+                    {isSelected && (
+                      <Animated.View
+                        entering={FadeInDown.duration(200)}
+                        style={styles.checkCircle}
+                      >
+                        <Ionicons name="checkmark" size={16} color="#ffffff" />
+                      </Animated.View>
+                    )}
+                  </View>
+
+                  <Text style={styles.packageDescription}>
+                    {pkg.description}
+                  </Text>
+
+                  <View style={styles.packageDuration}>
+                    <Ionicons name="time-outline" size={14} color="#6b7280" />
+                    <Text style={styles.packageDurationText}>
+                      {pkg.duration}
+                    </Text>
+                  </View>
+                </View>
+              </TouchableOpacity>
+            </Animated.View>
+          );
+        })}
+      </ScrollView>
+
+      {/* Continue Button */}
+      <Animated.View
+        entering={FadeInDown.duration(300).delay(500)}
+        style={styles.buttonContainer}
+      >
+        <TouchableOpacity
+          style={[
+            styles.continueButton,
+            !selectedPackage && styles.continueButtonDisabled,
+          ]}
+          onPress={handleContinue}
+          disabled={!selectedPackage}
+          activeOpacity={0.8}
+        >
+          <Text
+            style={[
+              styles.continueButtonText,
+              !selectedPackage && styles.continueButtonTextDisabled,
+            ]}
+          >
+            Continue →
+          </Text>
+        </TouchableOpacity>
+      </Animated.View>
+    </View>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Styles
+// ---------------------------------------------------------------------------
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: "#ffffff",
+  },
+
+  // Header
+  header: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 16,
+    paddingHorizontal: 24,
+    paddingTop: 56,
+    paddingBottom: 24,
+  },
+  backButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: "rgba(0,0,0,0.1)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  headerText: {
+    flex: 1,
+  },
+  headerTitle: {
+    fontSize: 24,
+    fontWeight: "700",
+    color: "#000000",
+  },
+  headerSubtitle: {
+    fontSize: 14,
+    color: "#6b7280",
+    marginTop: 2,
+  },
+
+  // Scroll
+  scrollView: {
+    flex: 1,
+  },
+  scrollContent: {
+    padding: 24,
+    paddingBottom: 120,
+  },
+
+  // Package Card
+  packageCard: {
+    backgroundColor: "rgba(255,255,255,0.6)",
+    borderRadius: 16,
+    borderWidth: 2,
+    borderColor: "#e5e7eb",
+    marginBottom: 16,
+    overflow: "hidden",
+  },
+  packageCardSelected: {
+    backgroundColor: "rgba(0,153,255,0.1)",
+    borderColor: "#0099FF",
+  },
+  packageContent: {
+    padding: 20,
+  },
+  packageTop: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "flex-start",
+    marginBottom: 12,
+  },
+  packageLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    flex: 1,
+  },
+  packageIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: 12,
+    backgroundColor: "#f3f4f6",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  packageIconSelected: {
+    backgroundColor: "rgba(0,153,255,0.2)",
+  },
+  packageName: {
+    fontSize: 18,
+    fontWeight: "700",
+    color: "#000000",
+  },
+  packagePrice: {
+    fontSize: 20,
+    fontWeight: "700",
+    color: "#0099FF",
+    marginTop: 2,
+  },
+  checkCircle: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: "#0099FF",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  packageDescription: {
+    fontSize: 14,
+    color: "#6b7280",
+    marginBottom: 8,
+  },
+  packageDuration: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  packageDurationText: {
+    fontSize: 12,
+    color: "#6b7280",
+  },
+
+  // Button
+  buttonContainer: {
+    position: "absolute",
+    bottom: 0,
+    left: 0,
+    right: 0,
+    padding: 24,
+    paddingTop: 16,
+    backgroundColor: "#ffffff",
+    borderTopWidth: 1,
+    borderTopColor: "#f3f4f6",
+  },
+  continueButton: {
+    backgroundColor: "#0099FF",
+    paddingVertical: 16,
+    borderRadius: 16,
+    alignItems: "center",
+    shadowColor: "#0099FF",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 6,
+  },
+  continueButtonDisabled: {
+    backgroundColor: "#e5e7eb",
+    shadowOpacity: 0,
+    elevation: 0,
+  },
+  continueButtonText: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: "#ffffff",
+  },
+  continueButtonTextDisabled: {
+    color: "#9ca3af",
+  },
+});
