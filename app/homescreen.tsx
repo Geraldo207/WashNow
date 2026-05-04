@@ -1,10 +1,8 @@
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
-import React, { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
-  Dimensions,
-  FlatList,
   Modal,
   RefreshControl,
   ScrollView,
@@ -14,209 +12,84 @@ import {
   View,
 } from "react-native";
 import Animated, {
-  FadeIn,
   FadeInDown,
-  FadeInUp,
   useAnimatedStyle,
   useSharedValue,
-  withRepeat,
-  withSequence,
   withSpring,
   withTiming,
 } from "react-native-reanimated";
 
-// Firebase imports
-import { Booking, getActiveBookings } from "../services/firestore/bookings";
+import CustomerBottomNav from "../components/CustomerBottomNav";
+import {
+  Booking,
+  getActiveBookings,
+  getUserBookings,
+} from "../services/firestore/bookings";
 import { getCurrentUserData, UserData } from "../services/firestore/users";
 import { getUserVehicles, Vehicle } from "../services/firestore/vehicles";
 
-const { width } = Dimensions.get("window");
+type MobileBookingWithVehicle = Booking & { vehicleDisplay?: string };
+type QuickAction = {
+  icon: keyof typeof Ionicons.glyphMap;
+  label: string;
+  onPress: () => void;
+};
 
-// ── Type Guards ──
-function isMobileBooking(booking: any): booking is Booking {
+function isMobileBooking(booking: Booking): booking is Booking {
   return booking.type === "mobile";
 }
 
-function isBayBooking(booking: any): booking is Booking {
+function isBayBooking(booking: Booking): booking is Booking {
   return booking.type === "bay";
 }
 
-// ── Active Mobile Booking Card (for Carousel) ──
-function ActiveMobileCard({
-  booking,
-  onTrack,
-}: {
-  booking: any;
-  onTrack: () => void;
-}) {
-  const pulseOpacity = useSharedValue(0.3);
-  const pulseScale = useSharedValue(1);
-  const dotOpacity = useSharedValue(1);
-  const dotScale = useSharedValue(1);
+const toDate = (dateTime: unknown): Date | null => {
+  if (!dateTime) return null;
 
-  useEffect(() => {
-    pulseOpacity.value = withRepeat(
-      withSequence(
-        withTiming(0.6, { duration: 1000 }),
-        withTiming(0.3, { duration: 1000 }),
-      ),
-      -1,
-      false,
-    );
-    pulseScale.value = withRepeat(
-      withSequence(
-        withTiming(1.02, { duration: 1000 }),
-        withTiming(1, { duration: 1000 }),
-      ),
-      -1,
-      false,
-    );
+  if (
+    typeof dateTime === "object" &&
+    dateTime !== null &&
+    "toDate" in dateTime &&
+    typeof (dateTime as { toDate: () => Date }).toDate === "function"
+  ) {
+    return (dateTime as { toDate: () => Date }).toDate();
+  }
 
-    dotOpacity.value = withRepeat(
-      withSequence(
-        withTiming(0.5, { duration: 750 }),
-        withTiming(1, { duration: 750 }),
-      ),
-      -1,
-      false,
-    );
-    dotScale.value = withRepeat(
-      withSequence(
-        withTiming(1.2, { duration: 750 }),
-        withTiming(1, { duration: 750 }),
-      ),
-      -1,
-      false,
-    );
-  }, []);
+  if (
+    typeof dateTime === "object" &&
+    dateTime !== null &&
+    "seconds" in dateTime &&
+    typeof (dateTime as { seconds: number }).seconds === "number"
+  ) {
+    return new Date((dateTime as { seconds: number }).seconds * 1000);
+  }
 
-  const borderAnimStyle = useAnimatedStyle(() => ({
-    opacity: pulseOpacity.value,
-    transform: [{ scale: pulseScale.value }],
-  }));
+  const date = new Date(dateTime as string | number | Date);
+  return Number.isNaN(date.getTime()) ? null : date;
+};
 
-  const dotAnimStyle = useAnimatedStyle(() => ({
-    opacity: dotOpacity.value,
-    transform: [{ scale: dotScale.value }],
-  }));
+const formatVehicleDate = (dateTime: unknown) => {
+  const date = toDate(dateTime);
+  if (!date) return "Not yet";
 
-  // Format date and time - handles Firestore timestamps and Date objects
-  const formatDateTime = (dateTime: any) => {
-    if (!dateTime) return "Time not set";
+  return date.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+};
 
-    try {
-      let date: Date;
+const formatTime = (dateTime: unknown) => {
+  const date = toDate(dateTime);
+  if (!date) return "Time pending";
 
-      console.log(
-        "🔍 formatDateTime input:",
-        dateTime,
-        "type:",
-        typeof dateTime,
-      );
+  return date.toLocaleTimeString("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  });
+};
 
-      // Handle Firestore Timestamp object
-      if (
-        dateTime &&
-        typeof dateTime === "object" &&
-        dateTime.toDate &&
-        typeof dateTime.toDate === "function"
-      ) {
-        date = dateTime.toDate();
-        console.log("📅 Handled as Firestore Timestamp:", date);
-      }
-      // Handle milliseconds timestamp (number)
-      else if (typeof dateTime === "number") {
-        date = new Date(dateTime);
-        console.log("📅 Handled as number timestamp:", date);
-      }
-      // Handle ISO string or other string formats
-      else if (typeof dateTime === "string") {
-        date = new Date(dateTime);
-        console.log("📅 Handled as string (ISO):", date, "from:", dateTime);
-      }
-      // Handle Date object
-      else if (dateTime instanceof Date) {
-        date = dateTime;
-        console.log("📅 Handled as Date object:", date);
-      }
-      // Handle objects with seconds and nanoseconds (Firestore format)
-      else if (
-        dateTime &&
-        typeof dateTime === "object" &&
-        "seconds" in dateTime
-      ) {
-        date = new Date(dateTime.seconds * 1000);
-        console.log("📅 Handled as Firestore seconds object:", date);
-      } else {
-        console.warn("❌ Unsupported dateTime format:", dateTime);
-        return "Time not set";
-      }
-
-      // Validate date
-      if (isNaN(date.getTime())) {
-        console.warn("❌ Invalid date after parsing:", date, "from:", dateTime);
-        return "Time not set";
-      }
-
-      // Format time in 12-hour format with AM/PM
-      const timeString = date.toLocaleTimeString("en-US", {
-        hour: "numeric",
-        minute: "2-digit",
-        hour12: true,
-      });
-
-      console.log("✅ Formatted time:", timeString, "for date:", date);
-      return timeString;
-    } catch (error) {
-      console.error("❌ Error formatting date:", error, "dateTime:", dateTime);
-      return "Time not set";
-    }
-  };
-
-  return (
-    <Animated.View
-      entering={FadeIn.duration(400)}
-      style={styles.activeMobileCard}
-    >
-      <Animated.View style={[styles.pulseBorder, borderAnimStyle]} />
-      <View style={styles.activeBookingBg} />
-      <View style={styles.greenGlow} />
-
-      <View style={styles.activeCardContent}>
-        <View style={styles.activeCardHeader}>
-          <View style={styles.statusLeft}>
-            <Animated.View style={[styles.statusDot, dotAnimStyle]} />
-            <Text style={styles.statusText}>ACTIVE</Text>
-          </View>
-          <Text style={styles.bookingRefSmall}>{booking.bookingRef}</Text>
-        </View>
-
-        <Text style={styles.activeVehicleName}>
-          {(booking as any).vehicleDisplay || "Vehicle"}
-        </Text>
-        <Text style={styles.activePackage}>{booking.packageName}</Text>
-
-        <View style={styles.activeEtaRow}>
-          <Ionicons name="time" size={14} color="#4ade80" />
-          <Text style={styles.activeEtaText}>
-            ETA {formatDateTime(booking.dateTime)}
-          </Text>
-        </View>
-
-        <TouchableOpacity
-          style={styles.activeTrackButton}
-          onPress={onTrack}
-          activeOpacity={0.8}
-        >
-          <Ionicons name="location" size={16} color="#ffffff" />
-          <Text style={styles.activeTrackButtonText}>Track</Text>
-        </TouchableOpacity>
-      </View>
-    </Animated.View>
-  );
-}
-
-// ── Book Bottom Sheet Modal ──
 function BookBottomSheet({
   visible,
   onClose,
@@ -226,15 +99,13 @@ function BookBottomSheet({
   onClose: () => void;
   bayDisabled: boolean;
 }) {
-  const translateY = useSharedValue(500);
+  const translateY = useSharedValue(520);
 
   useEffect(() => {
-    if (visible) {
-      translateY.value = withSpring(0, { damping: 20 });
-    } else {
-      translateY.value = withTiming(500, { duration: 300 });
-    }
-  }, [visible]);
+    translateY.value = visible
+      ? withSpring(0, { damping: 22, stiffness: 190 })
+      : withTiming(520, { duration: 240 });
+  }, [translateY, visible]);
 
   const animatedStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: translateY.value }],
@@ -254,79 +125,65 @@ function BookBottomSheet({
         activeOpacity={1}
         onPress={onClose}
       >
-        <Animated.View style={[styles.bottomSheetContent, animatedStyle]}>
+        <Animated.View style={[styles.bottomSheet, animatedStyle]}>
           <TouchableOpacity activeOpacity={1}>
-            <View style={styles.bottomSheetHandle} />
-            <Text style={styles.bottomSheetTitle}>Choose Wash Type</Text>
+            <View style={styles.sheetHandle} />
+            <Text style={styles.sheetTitle}>Choose wash type</Text>
 
-            {/* Mobile Wash Option */}
             <TouchableOpacity
-              style={styles.bottomSheetCard}
+              style={styles.sheetOption}
               onPress={() => {
                 onClose();
                 router.push("/mobilebookings");
               }}
-              activeOpacity={0.9}
+              activeOpacity={0.86}
             >
-              <View style={styles.bottomSheetIconWrapper}>
-                <Ionicons name="sparkles" size={28} color="#FFD700" />
+              <View style={styles.sheetIconGold}>
+                <Ionicons name="sparkles" size={24} color="#B48A00" />
               </View>
-              <View style={styles.bottomSheetCardContent}>
-                <Text style={styles.bottomSheetCardTitle}>Mobile Wash</Text>
-                <Text style={styles.bottomSheetCardSubtitle}>
-                  We come to you, anywhere • 30-45 mins
+              <View style={styles.sheetOptionText}>
+                <Text style={styles.sheetOptionTitle}>Mobile wash</Text>
+                <Text style={styles.sheetOptionSubtitle}>
+                  We come to you - 30 to 45 mins
                 </Text>
               </View>
-              <Ionicons name="chevron-forward" size={20} color="#9ca3af" />
+              <Ionicons name="chevron-forward" size={18} color="#111827" />
             </TouchableOpacity>
 
-            {/* Bay Wash Option - Disabled if active bay exists */}
             <TouchableOpacity
-              style={[
-                styles.bottomSheetCard,
-                bayDisabled && styles.bottomSheetCardDisabled,
-              ]}
+              style={[styles.sheetOption, bayDisabled && styles.sheetDisabled]}
               onPress={() => {
                 if (bayDisabled) return;
                 onClose();
                 router.push("/baybookings");
               }}
-              activeOpacity={bayDisabled ? 1 : 0.9}
               disabled={bayDisabled}
+              activeOpacity={bayDisabled ? 1 : 0.86}
             >
-              <View
-                style={[
-                  styles.bottomSheetIconWrapper,
-                  {
-                    backgroundColor: bayDisabled
-                      ? "rgba(0, 212, 255, 0.1)"
-                      : "rgba(0, 212, 255, 0.2)",
-                  },
-                ]}
-              >
+              <View style={styles.sheetIconBlue}>
                 <Ionicons
                   name="car-sport"
-                  size={28}
-                  color={bayDisabled ? "#6b7280" : "#00D4FF"}
+                  size={24}
+                  color={bayDisabled ? "#6B7280" : "#276EF1"}
                 />
               </View>
-              <View style={styles.bottomSheetCardContent}>
+              <View style={styles.sheetOptionText}>
                 <Text
                   style={[
-                    styles.bottomSheetCardTitle,
-                    bayDisabled && styles.bottomSheetCardTitleDisabled,
+                    styles.sheetOptionTitle,
+                    bayDisabled && styles.sheetDisabledText,
                   ]}
                 >
-                  Bay Wash
+                  Bay wash
                 </Text>
-                <Text style={styles.bottomSheetCardSubtitle}>
+                <Text style={styles.sheetOptionSubtitle}>
                   {bayDisabled
-                    ? "Complete current bay wash to book another"
-                    : "Visit our facility • 20-30 mins"}
+                    ? "Finish current bay wash first"
+                    : "Visit our bay - 20 to 30 mins"}
                 </Text>
               </View>
               {!bayDisabled && (
-                <Ionicons name="chevron-forward" size={20} color="#9ca3af" />
+                <Ionicons name="chevron-forward" size={18} color="#111827" />
               )}
             </TouchableOpacity>
           </TouchableOpacity>
@@ -336,118 +193,151 @@ function BookBottomSheet({
   );
 }
 
-// ── Main Home Screen Component ──
 export default function HomeScreen() {
   const [user, setUser] = useState<UserData | null>(null);
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [activeMobileBookings, setActiveMobileBookings] = useState<
-    (Booking & { vehicleDisplay?: string })[]
+    MobileBookingWithVehicle[]
   >([]);
-  const [hasActiveBay, setHasActiveBay] = useState(false);
+  const [activeBayBookings, setActiveBayBookings] = useState<Booking[]>([]);
+  const [lastWashByVehicle, setLastWashByVehicle] = useState<
+    Record<string, string>
+  >({});
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [activeTab, setActiveTab] = useState("home");
   const [showBookSheet, setShowBookSheet] = useState(false);
-  const [unreadMessages] = useState(0);
-  const [hasNewReward] = useState(false);
 
-  // Fetch user data on mount
-  useEffect(() => {
-    fetchUserData();
-  }, []);
+  const hasActiveBay = activeBayBookings.length > 0;
+  const activeBooking = activeMobileBookings[0] || activeBayBookings[0] || null;
+  const hasActiveWash = Boolean(activeBooking);
+  const primaryVehicle = vehicles.find((vehicle) => vehicle.isPrimary) || vehicles[0];
 
   const fetchUserData = async () => {
     try {
       const userData = await getCurrentUserData();
       setUser(userData);
 
-      if (userData?.id) {
-        const userVehicles = await getUserVehicles(userData.id);
-        setVehicles(userVehicles);
-
-        const allActiveBookings = await getActiveBookings(userData.id);
-
-        // Separate mobile and bay bookings using type guards
-        const mobile = allActiveBookings.filter(isMobileBooking);
-        const bay = allActiveBookings.filter(isBayBooking);
-
-        // Create a Map of vehicle IDs to vehicle display names for efficient lookup
-        const vehiclesMap = new Map<string, string>();
-        userVehicles.forEach((vehicle) => {
-          vehiclesMap.set(vehicle.id, `${vehicle.make} ${vehicle.model}`);
-        });
-
-        // Map vehicle names onto mobile bookings
-        const mobileWithVehicles = mobile.map((booking) => ({
-          ...booking,
-          vehicleDisplay: vehiclesMap.get(booking.vehicleId) || "Vehicle",
-        }));
-
-        // Debug: Log booking data to check date format
-        if (mobileWithVehicles.length > 0) {
-          console.log(
-            "First booking data:",
-            JSON.stringify(mobileWithVehicles[0], null, 2),
-          );
-          console.log(
-            "First booking dateTime:",
-            mobileWithVehicles[0].dateTime,
-          );
-          console.log("dateTime type:", typeof mobileWithVehicles[0].dateTime);
-        }
-
-        setActiveMobileBookings(mobileWithVehicles);
-        setHasActiveBay(bay.length > 0);
+      if (!userData?.id) {
+        setVehicles([]);
+        setActiveMobileBookings([]);
+        setActiveBayBookings([]);
+        setLastWashByVehicle({});
+        return;
       }
+
+      const userVehicles = await getUserVehicles(userData.id);
+      const allActiveBookings = await getActiveBookings(userData.id);
+      const allBookings = await getUserBookings(userData.id);
+
+      const vehiclesMap = new Map<string, string>();
+      userVehicles.forEach((vehicle) => {
+        vehiclesMap.set(vehicle.id, `${vehicle.make} ${vehicle.model}`);
+      });
+
+      const mobile = allActiveBookings.filter(isMobileBooking).map((booking) => ({
+        ...booking,
+        vehicleDisplay: vehiclesMap.get(booking.vehicleId) || booking.vehicleName,
+      }));
+      const bay = allActiveBookings.filter(isBayBooking);
+
+      const lastWashMap = allBookings.reduce<Record<string, string>>(
+        (acc, booking) => {
+          if (booking.status !== "completed" || !booking.vehicleId) {
+            return acc;
+          }
+          if (!acc[booking.vehicleId]) {
+            acc[booking.vehicleId] = `${formatVehicleDate(booking.dateTime)} (${
+              booking.type === "bay" ? "Bay" : "Mobile"
+            })`;
+          }
+          return acc;
+        },
+        {},
+      );
+
+      setUser(userData);
+      setVehicles(userVehicles);
+      setActiveMobileBookings(mobile);
+      setActiveBayBookings(bay);
+      setLastWashByVehicle(lastWashMap);
     } catch (error) {
-      console.error("Error fetching user data:", error);
+      console.error("Error fetching home data:", error);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
   };
 
+  useEffect(() => {
+    fetchUserData();
+  }, []);
+
   const onRefresh = () => {
     setRefreshing(true);
     fetchUserData();
   };
 
-  const handleTrackBooking = (bookingId: string) => {
-    router.push({
-      pathname: "/trackwasher",
-      params: { bookingId },
-    });
-  };
+  const activeBookingMeta = useMemo(() => {
+    if (!activeBooking) return null;
+    const typeLabel = activeBooking.type === "bay" ? "Bay wash" : "Mobile wash";
+    const vehicleName =
+      activeBooking.type === "mobile"
+        ? activeBooking.vehicleDisplay || activeBooking.vehicleName || "Vehicle"
+        : activeBooking.vehicleName || "Vehicle";
 
-  const handleMobileBooking = () => {
-    router.push("/mobilebookings");
-  };
+    return {
+      typeLabel,
+      vehicleName,
+      packageName: activeBooking.packageName || "Wash package",
+      time: formatTime(activeBooking.dateTime),
+      status:
+        activeBooking.status === "in_progress"
+          ? "In progress"
+          : activeBooking.status === "confirmed"
+            ? "Confirmed"
+            : "Scheduled",
+    };
+  }, [activeBooking]);
 
-  const handleBayBooking = () => {
-    if (hasActiveBay) return;
-    router.push("/baybookings");
-  };
+  const quickActions: QuickAction[] = [
+    {
+      icon: "calendar-outline",
+      label: "Book wash",
+      onPress: () => setShowBookSheet(true),
+    },
+    {
+      icon: "car-outline",
+      label: "My garage",
+      onPress: () => router.push("./garage"),
+    },
+    {
+      icon: "pricetag-outline",
+      label: "Offers",
+      onPress: () => router.push("/rewards"),
+    },
+    {
+      icon: "gift-outline",
+      label: "Rewards",
+      onPress: () => router.push("/rewards"),
+    },
+  ];
 
-  const handleTabPress = (tabId: string) => {
-    setActiveTab(tabId);
-
-    if (tabId === "book") {
-      setShowBookSheet(true);
-    } else if (tabId === "messages") {
-      router.push("/messageinbox");
-    } else if (tabId === "bookings") {
-      router.push("/bookings");
-    } else if (tabId === "profile") {
-      router.push("/profile");
+  const handleTrackBooking = () => {
+    if (!activeBooking) return;
+    if (activeBooking.type === "mobile") {
+      router.push({
+        pathname: "/trackwasher",
+        params: { bookingId: activeBooking.id },
+      });
+      return;
     }
+    router.push("/bookings");
   };
-
-  const hasActiveWashes = activeMobileBookings.length > 0 || hasActiveBay;
 
   if (loading) {
     return (
       <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#00D4FF" />
+        <ActivityIndicator size="large" color="#050505" />
         <Text style={styles.loadingText}>Loading your dashboard...</Text>
       </View>
     );
@@ -455,30 +345,6 @@ export default function HomeScreen() {
 
   return (
     <View style={styles.container}>
-      {/* Header */}
-      <Animated.View entering={FadeInDown.duration(600)} style={styles.header}>
-        <View>
-          <Text style={styles.headerTitle}>
-            Hello, {user?.firstName || "Guest"} {user?.lastName || ""}
-          </Text>
-          <Text style={styles.headerSubtitle}>
-            Let's get your car sparkling
-          </Text>
-        </View>
-
-        <TouchableOpacity
-          style={styles.avatarWrapper}
-          activeOpacity={0.8}
-          onPress={() => router.push("/profile")}
-        >
-          <View style={styles.avatarPlaceholder}>
-            <Ionicons name="person" size={24} color="#00D4FF" />
-          </View>
-          {hasNewReward && <View style={styles.avatarBadge} />}
-        </TouchableOpacity>
-      </Animated.View>
-
-      {/* Scrollable Content */}
       <ScrollView
         style={styles.scrollView}
         contentContainerStyle={styles.scrollContent}
@@ -487,330 +353,209 @@ export default function HomeScreen() {
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
         }
       >
-        {/* ── Active Mobile Washes Carousel ── */}
-        {activeMobileBookings.length > 0 && (
-          <Animated.View
-            entering={FadeInDown.duration(600).delay(50)}
-            style={styles.carouselSection}
-          >
-            <Text style={styles.carouselTitle}>Active Washes</Text>
-            <FlatList
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              data={activeMobileBookings}
-              keyExtractor={(item) => item.id}
-              renderItem={({ item }) => (
-                <ActiveMobileCard
-                  booking={item}
-                  onTrack={() => handleTrackBooking(item.id)}
-                />
-              )}
-              contentContainerStyle={styles.carouselContent}
-            />
-          </Animated.View>
-        )}
-
-        {/* ── Mobile Wash Card (smaller when active washes exist) ── */}
-        <Animated.View entering={FadeInDown.duration(600).delay(100)}>
-          <TouchableOpacity
-            style={[styles.mobileWashCard, hasActiveWashes && styles.smallCard]}
-            onPress={handleMobileBooking}
-            activeOpacity={0.9}
-          >
-            <View style={styles.goldGlow} />
-            <View style={styles.goldBorder} />
-
-            <View
-              style={[
-                styles.cardContent,
-                hasActiveWashes && styles.smallCardContent,
-              ]}
-            >
-              <View style={styles.cardHeaderRow}>
-                <View>
-                  <View style={styles.cardTitleRow}>
-                    <Ionicons
-                      name="sparkles"
-                      size={hasActiveWashes ? 20 : 24}
-                      color="#FFD700"
-                    />
-                    <Text
-                      style={[
-                        styles.mobileWashTitle,
-                        hasActiveWashes && styles.smallTitle,
-                      ]}
-                    >
-                      Mobile Wash
-                    </Text>
-                  </View>
-                  {!hasActiveWashes && (
-                    <Text style={styles.cardSubtitle}>
-                      We come to you, anywhere
-                    </Text>
-                  )}
-                </View>
-                {!hasActiveWashes && (
-                  <View style={styles.premiumBadge}>
-                    <Text style={styles.premiumBadgeText}>PREMIUM</Text>
-                  </View>
-                )}
-              </View>
-
-              {!hasActiveWashes && (
-                <>
-                  <View style={styles.infoGrid}>
-                    <View style={styles.infoCell}>
-                      <Ionicons name="location" size={20} color="#FFD700" />
-                      <Text style={styles.infoCellTitle}>On-Demand</Text>
-                      <Text style={styles.infoCellSub}>Book now or later</Text>
-                    </View>
-                    <View style={styles.infoCell}>
-                      <Ionicons name="time" size={20} color="#FFD700" />
-                      <Text style={styles.infoCellTitle}>30-45 mins</Text>
-                      <Text style={styles.infoCellSub}>Average time</Text>
-                    </View>
-                  </View>
-                  <View style={styles.mobileWashButton}>
-                    <Text style={styles.mobileWashButtonText}>
-                      Book Mobile Wash
-                    </Text>
-                  </View>
-                </>
-              )}
-            </View>
-          </TouchableOpacity>
-        </Animated.View>
-
-        {/* ── Bay Wash Card (disabled if active bay) ── */}
-        <Animated.View entering={FadeInDown.duration(600).delay(200)}>
-          <TouchableOpacity
-            style={[
-              styles.bayWashCard,
-              hasActiveWashes && styles.smallCard,
-              hasActiveBay && styles.bayCardDisabled,
-            ]}
-            onPress={handleBayBooking}
-            activeOpacity={hasActiveBay ? 1 : 0.9}
-            disabled={hasActiveBay}
-          >
-            <View style={styles.blueGlow} />
-            <View style={styles.blueBorder} />
-
-            <View
-              style={[
-                styles.cardContent,
-                hasActiveWashes && styles.smallCardContent,
-              ]}
-            >
-              <View style={styles.cardHeaderRow}>
-                <View>
-                  <View style={styles.cardTitleRow}>
-                    <Ionicons
-                      name="car-sport"
-                      size={hasActiveWashes ? 20 : 24}
-                      color="#00D4FF"
-                    />
-                    <Text
-                      style={[
-                        styles.bayWashTitle,
-                        hasActiveWashes && styles.smallTitle,
-                      ]}
-                    >
-                      Bay Wash
-                    </Text>
-                  </View>
-                  {!hasActiveWashes && (
-                    <Text style={styles.bayCardSubtitle}>
-                      Visit our state-of-the-art facility
-                    </Text>
-                  )}
-                </View>
-                {!hasActiveWashes && (
-                  <View style={styles.expressBadge}>
-                    <Text style={styles.expressBadgeText}>EXPRESS</Text>
-                  </View>
-                )}
-              </View>
-
-              {!hasActiveWashes ? (
-                <>
-                  <View style={styles.infoGrid}>
-                    <View style={styles.bayInfoCell}>
-                      <Ionicons name="location" size={20} color="#00D4FF" />
-                      <Text style={styles.bayInfoCellTitle}>Multiple Bays</Text>
-                      <Text style={styles.bayInfoCellSub}>
-                        Choose your spot
-                      </Text>
-                    </View>
-                    <View style={styles.bayInfoCell}>
-                      <Ionicons name="time" size={20} color="#00D4FF" />
-                      <Text style={styles.bayInfoCellTitle}>20-30 mins</Text>
-                      <Text style={styles.bayInfoCellSub}>Faster service</Text>
-                    </View>
-                  </View>
-                  <View style={styles.bayWashButton}>
-                    <Text style={styles.bayWashButtonText}>Book Bay Wash</Text>
-                  </View>
-                </>
-              ) : hasActiveBay ? (
-                <View style={styles.disabledBayMessage}>
-                  <Ionicons name="hourglass" size={24} color="#6b7280" />
-                  <Text style={styles.disabledBayText}>
-                    Bay Wash in Progress
-                  </Text>
-                  <Text style={styles.disabledBaySubtext}>
-                    Complete current bay wash to book another
-                  </Text>
-                </View>
-              ) : null}
-            </View>
-          </TouchableOpacity>
-        </Animated.View>
-
-        {/* Garage Section */}
         <Animated.View
-          entering={FadeInDown.duration(600).delay(300)}
-          style={styles.garageSection}
+          entering={FadeInDown.duration(420)}
+          style={styles.header}
         >
-          <View style={styles.garageSectionHeader}>
-            <Text style={styles.garageSectionTitle}>My Garage</Text>
-            <TouchableOpacity
-              activeOpacity={0.7}
-              onPress={() => router.push("/addvehicle")}
-            >
-              <Text style={styles.addCarButton}>+ Add Car</Text>
-            </TouchableOpacity>
+          <View style={styles.headerCopy}>
+           
+            <Text style={styles.headerTitle}>
+              Hello, {user?.firstName || "Guest"}.
+            </Text>
+            <Text style={styles.headerSubtitle}>
+              Let us get your car looking great.
+            </Text>
           </View>
+          <TouchableOpacity
+            style={styles.headerIconButton}
+            onPress={() => router.push("/profile")}
+            activeOpacity={0.76}
+          >
+            <Ionicons name="notifications-outline" size={21} color="#050505" />
+          </TouchableOpacity>
+        </Animated.View>
 
-          {vehicles.length === 0 ? (
-            <TouchableOpacity
-              style={styles.emptyGarageCard}
-              onPress={() => router.push("/addvehicle")}
-              activeOpacity={0.9}
-            >
-              <Ionicons name="car-outline" size={48} color="#6b7280" />
-              <Text style={styles.emptyGarageTitle}>No vehicles yet</Text>
-              <Text style={styles.emptyGarageSubtitle}>
-                Add your first vehicle to get started
-              </Text>
-              <View style={styles.addVehicleButton}>
-                <Text style={styles.addVehicleButtonText}>+ Add Vehicle</Text>
-              </View>
-            </TouchableOpacity>
-          ) : (
-            vehicles.map((vehicle) => (
-              <TouchableOpacity
-                key={vehicle.id}
-                style={styles.garageCard}
-                activeOpacity={0.9}
-              >
-                <View style={styles.garageCardBg} />
-                <View style={styles.garageCardContent}>
-                  <View style={styles.garageCarImagePlaceholder}>
-                    <Ionicons name="car" size={32} color="#6b7280" />
-                  </View>
-                  <View style={styles.garageCarInfo}>
-                    <Text style={styles.garageCarName}>
-                      {vehicle.make} {vehicle.model}
-                    </Text>
-                    <Text style={styles.garageCarType}>
-                      {vehicle.type} • {vehicle.color}
-                    </Text>
-                    <Text style={styles.garageCarPlate}>
-                      {vehicle.licensePlate}
-                    </Text>
-                  </View>
-                  {vehicle.isPrimary && (
-                    <View style={styles.garageActiveBadge}>
-                      <Text style={styles.garageActiveBadgeText}>Primary</Text>
-                    </View>
-                  )}
+        <Animated.View
+          entering={FadeInDown.duration(420).delay(60)}
+          style={styles.heroCard}
+        >
+          {hasActiveWash && activeBookingMeta ? (
+            <>
+              <View style={styles.heroTopRow}>
+                <View>
+                  <Text style={styles.eyebrow}>Active wash</Text>
+                  <Text style={styles.heroTitle}>{activeBookingMeta.typeLabel}</Text>
+                  <Text style={styles.heroSubtitle}>
+                    {activeBookingMeta.vehicleName} - {activeBookingMeta.packageName}
+                  </Text>
                 </View>
+                <View style={styles.statusPill}>
+                  <Text style={styles.statusPillText}>
+                    {activeBookingMeta.status}
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.progressRail}>
+                {["Waiting", "Washing", "Drying", "Finishing"].map(
+                  (step, index) => {
+                    const filled =
+                      activeBooking.status === "in_progress" ? index <= 1 : index === 0;
+                    return (
+                      <View key={step} style={styles.progressStep}>
+                        <View
+                          style={[
+                            styles.progressDot,
+                            filled && styles.progressDotActive,
+                          ]}
+                        >
+                          <Ionicons
+                            name={
+                              index === 0
+                                ? "time-outline"
+                                : index === 1
+                                  ? "water-outline"
+                                  : index === 2
+                                    ? "sparkles-outline"
+                                    : "checkmark"
+                            }
+                            size={13}
+                            color={filled ? "#050505" : "#6B7280"}
+                          />
+                        </View>
+                        <Text style={styles.progressLabel}>{step}</Text>
+                      </View>
+                    );
+                  },
+                )}
+              </View>
+
+              <View style={styles.activeMetaRow}>
+                <View style={styles.activeMetaItem}>
+                  <Ionicons name="time-outline" size={15} color="#FFFFFF" />
+                  <Text style={styles.activeMetaText}>
+                    Started at {activeBookingMeta.time}
+                  </Text>
+                </View>
+                <Text style={styles.activeMetaText}>
+                  Ref {activeBooking.bookingRef}
+                </Text>
+              </View>
+
+              <TouchableOpacity
+                style={styles.trackRow}
+                onPress={handleTrackBooking}
+                activeOpacity={0.82}
+              >
+                <View>
+                  <Text style={styles.trackTitle}>Track your wash</Text>
+                  <Text style={styles.trackSubtitle}>
+                    See live progress and booking details.
+                  </Text>
+                </View>
+                <Ionicons name="chevron-forward" size={20} color="#111827" />
               </TouchableOpacity>
-            ))
+            </>
+          ) : (
+            <View style={styles.emptyWashContent}>
+              <View style={styles.emptyWashIcon}>
+                <Ionicons name="car-sport-outline" size={44} color="#050505" />
+                <View style={styles.sparkleOne}>
+                  <Ionicons name="sparkles" size={13} color="#050505" />
+                </View>
+                <View style={styles.sparkleTwo}>
+                  <Ionicons name="sparkles" size={10} color="#050505" />
+                </View>
+              </View>
+              <Text style={styles.emptyWashTitle}>No active washes</Text>
+              <Text style={styles.emptyWashSubtitle}>
+                Your car is all clean. Book a wash anytime.
+              </Text>
+              <TouchableOpacity
+                style={styles.primaryButton}
+                onPress={() => setShowBookSheet(true)}
+                activeOpacity={0.84}
+              >
+                <Text style={styles.primaryButtonText}>Book a wash</Text>
+              </TouchableOpacity>
+            </View>
           )}
         </Animated.View>
 
-        {/* Rewards Preview */}
         <Animated.View
-          entering={FadeInDown.duration(600).delay(400)}
-          style={styles.rewardsPreview}
+          entering={FadeInDown.duration(420).delay(120)}
+          style={styles.quickSection}
         >
-          <View style={styles.rewardsPreviewContent}>
-            <View>
-              <Text style={styles.rewardsPreviewTitle}>Rewards Points</Text>
-              <Text style={styles.rewardsPreviewPoints}>
-                {user?.rewardsPoints || 0} points
-              </Text>
-              <Text style={styles.rewardsPreviewTier}>
-                {user?.rewardsTier || "Silver"} Tier
-              </Text>
-            </View>
-            <TouchableOpacity
-              style={styles.rewardsPreviewButton}
-              onPress={() => router.push("/rewards")}
-            >
-              <Text style={styles.rewardsPreviewButtonText}>View Rewards</Text>
-              <Ionicons name="arrow-forward" size={16} color="#00D4FF" />
-            </TouchableOpacity>
-          </View>
-        </Animated.View>
-
-        <View style={{ height: 100 }} />
-      </ScrollView>
-
-      {/* Bottom Navigation */}
-      <Animated.View
-        entering={FadeInUp.duration(600).delay(500)}
-        style={styles.bottomNavWrapper}
-      >
-        <View style={styles.bottomNav}>
-          <View style={styles.bottomNavBg} />
-          <View style={styles.bottomNavContent}>
-            {[
-              { id: "home", icon: "home", label: "Home" },
-              { id: "book", icon: "calendar", label: "Book" },
-              { id: "bookings", icon: "time", label: "Bookings" },
-              { id: "messages", icon: "chatbubble", label: "Messages" },
-              { id: "profile", icon: "person", label: "Profile" },
-            ].map((item) => (
+          <Text style={styles.sectionLabel}>Quick actions</Text>
+          <View style={styles.quickGrid}>
+            {quickActions.map((item) => (
               <TouchableOpacity
-                key={item.id}
-                style={styles.navItem}
-                onPress={() => handleTabPress(item.id)}
-                activeOpacity={0.7}
+                key={item.label}
+                style={styles.quickTile}
+                onPress={item.onPress}
+                activeOpacity={0.78}
               >
-                {activeTab === item.id && <View style={styles.activeTabBg} />}
-
-                {item.id === "messages" && unreadMessages > 0 && (
-                  <View style={styles.notificationBadge}>
-                    <Text style={styles.notificationBadgeText}>
-                      {unreadMessages}
-                    </Text>
-                  </View>
-                )}
-
-                <Ionicons
-                  name={item.icon as any}
-                  size={24}
-                  color={activeTab === item.id ? "#00D4FF" : "#9ca3af"}
-                  style={styles.navIcon}
-                />
-                <Text
-                  style={[
-                    styles.navLabel,
-                    activeTab === item.id && styles.navLabelActive,
-                  ]}
-                >
-                  {item.label}
-                </Text>
+                <View style={styles.quickIconBox}>
+                  <Ionicons name={item.icon} size={20} color="#111827" />
+                </View>
+                <Text style={styles.quickLabel}>{item.label}</Text>
               </TouchableOpacity>
             ))}
           </View>
-        </View>
-      </Animated.View>
+        </Animated.View>
 
-      {/* Book Bottom Sheet */}
+        <Animated.View
+          entering={FadeInDown.duration(420).delay(180)}
+          style={styles.promoCard}
+        >
+          <View style={styles.promoText}>
+            <Text style={styles.promoTitle}>Keep it clean. Drive with pride.</Text>
+            <Text style={styles.promoSubtitle}>
+              {primaryVehicle
+                ? `${primaryVehicle.make} ${primaryVehicle.model} is ready for its next wash.`
+                : "Book your next wash and get extra rewards."}
+            </Text>
+            <TouchableOpacity
+              style={styles.promoButton}
+              onPress={() => setShowBookSheet(true)}
+              activeOpacity={0.82}
+            >
+              <Text style={styles.promoButtonText}>Book now</Text>
+            </TouchableOpacity>
+          </View>
+          <View style={styles.promoVisual}>
+            <View style={styles.promoGlow} />
+            <Ionicons name="car-sport" size={84} color="#FFFFFF" />
+          </View>
+        </Animated.View>
+
+        <Animated.View
+          entering={FadeInDown.duration(420).delay(240)}
+          style={styles.summaryRow}
+        >
+          <View style={styles.summaryBlock}>
+            <Text style={styles.summaryValue}>{vehicles.length}</Text>
+            <Text style={styles.summaryLabel}>Garage</Text>
+          </View>
+          <View style={styles.summaryDivider} />
+          <View style={styles.summaryBlock}>
+            <Text style={styles.summaryValue}>{user?.rewardsPoints || 0}</Text>
+            <Text style={styles.summaryLabel}>Points</Text>
+          </View>
+          <View style={styles.summaryDivider} />
+          <View style={styles.summaryBlock}>
+            <Text style={styles.summaryValue}>
+              {primaryVehicle && lastWashByVehicle[primaryVehicle.id]
+                ? "Done"
+                : "New"}
+            </Text>
+            <Text style={styles.summaryLabel}>Last wash</Text>
+          </View>
+        </Animated.View>
+      </ScrollView>
+
+      <CustomerBottomNav activeTab="home" />
+
       <BookBottomSheet
         visible={showBookSheet}
         onClose={() => setShowBookSheet(false)}
@@ -820,823 +565,521 @@ export default function HomeScreen() {
   );
 }
 
-// ── Styles (add new styles, keep existing ones) ──
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: "#0a0a0a",
+    backgroundColor: "#FFFFFF",
   },
   loadingContainer: {
     flex: 1,
-    backgroundColor: "#0a0a0a",
-    justifyContent: "center",
     alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#FFFFFF",
   },
   loadingText: {
-    marginTop: 16,
+    marginTop: 12,
+    color: "#6B7280",
     fontSize: 14,
-    color: "#9ca3af",
-  },
-  header: {
-    paddingHorizontal: 24,
-    paddingTop: 48,
-    paddingBottom: 24,
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-  },
-  headerTitle: {
-    fontSize: 24,
-    fontWeight: "700",
-    color: "#ffffff",
-  },
-  headerSubtitle: {
-    fontSize: 14,
-    color: "#9ca3af",
-    marginTop: 4,
-  },
-  avatarWrapper: {
-    position: "relative",
-  },
-  avatarPlaceholder: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: "#1f2937",
-    borderWidth: 2,
-    borderColor: "#00D4FF",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  avatarBadge: {
-    position: "absolute",
-    top: -2,
-    right: -2,
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-    backgroundColor: "#ef4444",
-    borderWidth: 2,
-    borderColor: "#0a0a0a",
+    fontWeight: "600",
   },
   scrollView: {
     flex: 1,
+    backgroundColor: "#FFFFFF",
   },
   scrollContent: {
-    paddingHorizontal: 24,
-    paddingBottom: 24,
+    paddingHorizontal: 18,
+    paddingTop: 14,
+    paddingBottom: 124,
   },
-
-  // Carousel Section
-  carouselSection: {
-    marginBottom: 20,
-  },
-  carouselTitle: {
-    fontSize: 16,
-    fontWeight: "600",
-    color: "#FFD700",
-    marginBottom: 12,
-    letterSpacing: 1,
-  },
-  carouselContent: {
-    gap: 12,
-    paddingRight: 24,
-  },
-
-  // Active Mobile Card
-  activeMobileCard: {
-    width: 200,
-    borderRadius: 20,
-    overflow: "hidden",
-    position: "relative",
-    marginRight: 12,
-  },
-  activeCardContent: {
-    padding: 16,
-  },
-  activeCardHeader: {
+  header: {
+    minHeight: 84,
     flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 8,
-  },
-  bookingRefSmall: {
-    fontSize: 10,
-    color: "#9ca3af",
-  },
-  activeVehicleName: {
-    fontSize: 16,
-    fontWeight: "700",
-    color: "#ffffff",
-    marginBottom: 2,
-  },
-  activePackage: {
-    fontSize: 12,
-    color: "#d1d5db",
-    marginBottom: 8,
-  },
-  activeEtaRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    marginBottom: 12,
-  },
-  activeEtaText: {
-    fontSize: 12,
-    color: "#4ade80",
-  },
-  activeTrackButton: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-    backgroundColor: "#4ade80",
-    paddingVertical: 8,
-    borderRadius: 12,
-  },
-  activeTrackButtonText: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: "#ffffff",
-  },
-
-  // Small Card (when active washes exist)
-  smallCard: {
-    marginBottom: 16,
-  },
-  smallCardContent: {
-    padding: 16,
-  },
-  smallTitle: {
-    fontSize: 18,
-  },
-
-  // Mobile Wash Card
-  mobileWashCard: {
-    marginBottom: 24,
-    borderRadius: 24,
-    overflow: "hidden",
-    backgroundColor: "#000000",
-    position: "relative",
-  },
-  goldGlow: {
-    position: "absolute",
-    top: -80,
-    right: -80,
-    width: 160,
-    height: 160,
-    backgroundColor: "#FFD700",
-    opacity: 0.2,
-    borderRadius: 80,
-  },
-  goldBorder: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    borderWidth: 1,
-    borderColor: "rgba(255, 215, 0, 0.3)",
-    borderRadius: 24,
-  },
-  cardContent: {
-    padding: 24,
-  },
-  cardHeaderRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
     alignItems: "flex-start",
-    marginBottom: 16,
-  },
-  cardTitleRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    marginBottom: 8,
-  },
-  mobileWashTitle: {
-    fontSize: 22,
-    fontWeight: "700",
-    color: "#ffffff",
-  },
-  cardSubtitle: {
-    fontSize: 14,
-    color: "#9ca3af",
-  },
-  premiumBadge: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 20,
-    backgroundColor: "rgba(255, 215, 0, 0.2)",
-    borderWidth: 1,
-    borderColor: "rgba(255, 215, 0, 0.3)",
-  },
-  premiumBadgeText: {
-    fontSize: 11,
-    fontWeight: "700",
-    color: "#FFD700",
-  },
-  infoGrid: {
-    flexDirection: "row",
-    gap: 16,
-    marginTop: 24,
-  },
-  infoCell: {
-    flex: 1,
-    backgroundColor: "rgba(255, 255, 255, 0.05)",
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.1)",
-    borderRadius: 16,
-    padding: 16,
-  },
-  infoCellTitle: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#ffffff",
-    marginTop: 8,
-  },
-  infoCellSub: {
-    fontSize: 11,
-    color: "#9ca3af",
-    marginTop: 4,
-  },
-  mobileWashButton: {
-    marginTop: 24,
-    backgroundColor: "#FFD700",
-    paddingVertical: 16,
-    borderRadius: 16,
-    alignItems: "center",
-  },
-  mobileWashButtonText: {
-    fontSize: 16,
-    fontWeight: "700",
-    color: "#000000",
-  },
-
-  // Active Booking Card (legacy styles)
-  activeBookingCard: {
-    marginBottom: 24,
-    borderRadius: 24,
-    overflow: "hidden",
-    position: "relative",
-  },
-  pulseBorder: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    borderWidth: 2,
-    borderColor: "rgba(74, 222, 128, 0.5)",
-    borderRadius: 24,
-  },
-  activeBookingBg: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: "rgba(6, 78, 59, 0.4)",
-  },
-  greenGlow: {
-    position: "absolute",
-    top: -40,
-    right: -40,
-    width: 128,
-    height: 128,
-    backgroundColor: "#4ade80",
-    opacity: 0.3,
-    borderRadius: 64,
-  },
-  statusRow: {
-    flexDirection: "row",
     justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 16,
+    paddingTop: 18,
+    marginBottom: 12,
   },
-  statusLeft: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
+  headerCopy: {
+    flex: 1,
+    paddingRight: 14,
   },
-  statusDot: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    backgroundColor: "#4ade80",
-  },
-  statusText: {
+  timeText: {
+    color: "#111827",
     fontSize: 12,
     fontWeight: "700",
-    color: "#4ade80",
-    letterSpacing: 1,
+    marginBottom: 10,
   },
-  statusBadge: {
-    paddingHorizontal: 12,
-    paddingVertical: 4,
-    borderRadius: 12,
-    backgroundColor: "rgba(74, 222, 128, 0.2)",
-    borderWidth: 1,
-    borderColor: "rgba(74, 222, 128, 0.3)",
+  headerTitle: {
+    color: "#050505",
+    fontSize: 21,
+    fontWeight: "800",
+    lineHeight: 27,
   },
-  statusBadgeText: {
-    fontSize: 11,
-    fontWeight: "600",
-    color: "#4ade80",
-  },
-  bookingInfo: {
-    marginBottom: 16,
-  },
-  bookingTitle: {
-    fontSize: 20,
-    fontWeight: "700",
-    color: "#ffffff",
-    marginBottom: 4,
-  },
-  bookingSubtitle: {
-    fontSize: 14,
-    color: "#d1d5db",
-  },
-  etaGrid: {
-    flexDirection: "row",
-    gap: 12,
-    marginBottom: 16,
-  },
-  etaCell: {
-    flex: 1,
-    backgroundColor: "rgba(255, 255, 255, 0.1)",
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.2)",
-    borderRadius: 16,
-    padding: 12,
-  },
-  etaCellValue: {
-    fontSize: 18,
-    fontWeight: "700",
-    color: "#ffffff",
-    marginTop: 4,
-  },
-  etaCellValueSmall: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: "#ffffff",
-    marginTop: 4,
-  },
-  etaCellLabel: {
-    fontSize: 11,
-    color: "#d1d5db",
+  headerSubtitle: {
+    color: "#6B7280",
+    fontSize: 13,
+    fontWeight: "500",
+    lineHeight: 19,
     marginTop: 2,
   },
-  referenceSection: {
-    marginBottom: 16,
-  },
-  referenceLabel: {
-    fontSize: 11,
-    color: "#9ca3af",
-    marginBottom: 4,
-  },
-  referenceValue: {
-    fontSize: 14,
-    fontFamily: "monospace",
-    color: "#ffffff",
-  },
-  trackButton: {
-    flexDirection: "row",
+  headerIconButton: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
     alignItems: "center",
     justifyContent: "center",
-    gap: 8,
-    backgroundColor: "#4ade80",
-    paddingVertical: 12,
-    borderRadius: 16,
-    marginBottom: 12,
+    backgroundColor: "#FFFFFF",
   },
-  trackButtonText: {
-    fontSize: 16,
-    fontWeight: "700",
-    color: "#ffffff",
-  },
-  divider: {
-    height: 1,
-    backgroundColor: "rgba(255, 255, 255, 0.1)",
-    marginVertical: 16,
-  },
-  bookAnotherButton: {
-    backgroundColor: "rgba(255, 255, 255, 0.05)",
+  heroCard: {
+    minHeight: 228,
+    borderRadius: 18,
     borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.2)",
-    paddingVertical: 10,
-    borderRadius: 12,
-    alignItems: "center",
+    borderColor: "#D1D5DB",
+    backgroundColor: "#FFFFFF",
+    padding: 14,
+    marginBottom: 20,
   },
-  bookAnotherText: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#ffffff",
-  },
-
-  // Bay Wash Card
-  bayWashCard: {
-    marginBottom: 24,
-    borderRadius: 24,
-    overflow: "hidden",
-    backgroundColor: "#ffffff",
-    position: "relative",
-  },
-  bayCardDisabled: {
-    opacity: 0.6,
-  },
-  blueGlow: {
-    position: "absolute",
-    top: -80,
-    right: -80,
-    width: 160,
-    height: 160,
-    backgroundColor: "#00D4FF",
-    opacity: 0.2,
-    borderRadius: 80,
-  },
-  blueBorder: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    borderWidth: 1,
-    borderColor: "rgba(0, 212, 255, 0.3)",
-    borderRadius: 24,
-  },
-  bayWashTitle: {
-    fontSize: 22,
-    fontWeight: "700",
-    color: "#000000",
-  },
-  bayCardSubtitle: {
-    fontSize: 14,
-    color: "#4b5563",
-  },
-  expressBadge: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 20,
-    backgroundColor: "rgba(0, 212, 255, 0.2)",
-    borderWidth: 1,
-    borderColor: "rgba(0, 212, 255, 0.3)",
-  },
-  expressBadgeText: {
-    fontSize: 11,
-    fontWeight: "700",
-    color: "#00D4FF",
-  },
-  bayInfoCell: {
-    flex: 1,
-    backgroundColor: "rgba(0, 0, 0, 0.05)",
-    borderWidth: 1,
-    borderColor: "rgba(0, 0, 0, 0.1)",
-    borderRadius: 16,
-    padding: 16,
-  },
-  bayInfoCellTitle: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#000000",
-    marginTop: 8,
-  },
-  bayInfoCellSub: {
-    fontSize: 11,
-    color: "#6b7280",
-    marginTop: 4,
-  },
-  bayWashButton: {
-    marginTop: 24,
-    backgroundColor: "#00D4FF",
-    paddingVertical: 16,
-    borderRadius: 16,
-    alignItems: "center",
-  },
-  bayWashButtonText: {
-    fontSize: 16,
-    fontWeight: "700",
-    color: "#ffffff",
-  },
-  disabledBayMessage: {
-    alignItems: "center",
-    paddingVertical: 16,
-    gap: 8,
-  },
-  disabledBayText: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#6b7280",
-  },
-  disabledBaySubtext: {
-    fontSize: 12,
-    color: "#9ca3af",
-    textAlign: "center",
-  },
-
-  // Garage Section
-  garageSection: {
-    marginBottom: 24,
-  },
-  garageSectionHeader: {
+  heroTopRow: {
+    minHeight: 58,
     flexDirection: "row",
     justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 16,
-  },
-  garageSectionTitle: {
-    fontSize: 18,
-    fontWeight: "700",
-    color: "#ffffff",
-  },
-  addCarButton: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#00D4FF",
-  },
-  emptyGarageCard: {
-    backgroundColor: "rgba(255, 255, 255, 0.05)",
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.1)",
-    borderRadius: 24,
-    padding: 32,
-    alignItems: "center",
     gap: 12,
+    marginBottom: 16,
   },
-  emptyGarageTitle: {
-    fontSize: 16,
+  eyebrow: {
+    color: "#9CA3AF",
+    fontSize: 10,
+    fontWeight: "800",
+    letterSpacing: 1.2,
+    textTransform: "uppercase",
+    marginBottom: 5,
+  },
+  heroTitle: {
+    color: "#050505",
+    fontSize: 19,
+    fontWeight: "800",
+    lineHeight: 24,
+  },
+  heroSubtitle: {
+    color: "#4B5563",
+    fontSize: 12,
     fontWeight: "600",
-    color: "#ffffff",
+    lineHeight: 17,
+    marginTop: 2,
   },
-  emptyGarageSubtitle: {
-    fontSize: 14,
-    color: "#9ca3af",
-    textAlign: "center",
-  },
-  addVehicleButton: {
-    marginTop: 8,
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-    backgroundColor: "#00D4FF",
-    borderRadius: 20,
-  },
-  addVehicleButtonText: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#ffffff",
-  },
-  garageCard: {
-    borderRadius: 24,
-    overflow: "hidden",
-    position: "relative",
-    marginBottom: 12,
-  },
-  garageCardBg: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: "rgba(255, 255, 255, 0.1)",
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.2)",
-    borderRadius: 24,
-  },
-  garageCardContent: {
-    flexDirection: "row",
-    alignItems: "center",
-    padding: 20,
-    gap: 16,
-  },
-  garageCarImagePlaceholder: {
-    width: 80,
-    height: 80,
-    borderRadius: 16,
-    backgroundColor: "#1f2937",
+  statusPill: {
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: "#050505",
+    paddingHorizontal: 10,
     alignItems: "center",
     justifyContent: "center",
   },
-  garageCarInfo: {
-    flex: 1,
+  statusPillText: {
+    color: "#FFFFFF",
+    fontSize: 10,
+    fontWeight: "800",
   },
-  garageCarName: {
-    fontSize: 18,
-    fontWeight: "700",
-    color: "#ffffff",
-    marginBottom: 4,
-  },
-  garageCarType: {
-    fontSize: 14,
-    color: "#9ca3af",
-    marginBottom: 4,
-  },
-  garageCarPlate: {
-    fontSize: 12,
-    color: "#6b7280",
-  },
-  garageActiveBadge: {
+  progressRail: {
+    minHeight: 74,
+    flexDirection: "row",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
+    backgroundColor: "#050505",
+    borderRadius: 16,
     paddingHorizontal: 12,
-    paddingVertical: 4,
-    borderRadius: 12,
-    backgroundColor: "rgba(74, 222, 128, 0.2)",
+    paddingVertical: 14,
+    marginBottom: 10,
+  },
+  progressStep: {
+    width: 64,
+    alignItems: "center",
+    gap: 7,
+  },
+  progressDot: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
     borderWidth: 1,
-    borderColor: "rgba(74, 222, 128, 0.3)",
+    borderColor: "rgba(255, 255, 255, 0.28)",
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#111827",
   },
-  garageActiveBadgeText: {
-    fontSize: 11,
-    fontWeight: "600",
-    color: "#4ade80",
+  progressDotActive: {
+    backgroundColor: "#FFFFFF",
+    borderColor: "#FFFFFF",
   },
-
-  // Rewards Preview
-  rewardsPreview: {
-    marginBottom: 24,
-    backgroundColor: "rgba(255, 215, 0, 0.1)",
-    borderWidth: 1,
-    borderColor: "rgba(255, 215, 0, 0.2)",
-    borderRadius: 20,
-    padding: 20,
+  progressLabel: {
+    color: "#D1D5DB",
+    fontSize: 9,
+    fontWeight: "700",
+    textAlign: "center",
   },
-  rewardsPreviewContent: {
+  activeMetaRow: {
+    minHeight: 24,
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
+    gap: 10,
+    marginBottom: 12,
   },
-  rewardsPreviewTitle: {
-    fontSize: 14,
-    color: "#FFD700",
-    marginBottom: 4,
-  },
-  rewardsPreviewPoints: {
-    fontSize: 24,
-    fontWeight: "700",
-    color: "#ffffff",
-    marginBottom: 4,
-  },
-  rewardsPreviewTier: {
-    fontSize: 12,
-    color: "#9ca3af",
-  },
-  rewardsPreviewButton: {
+  activeMetaItem: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-    backgroundColor: "rgba(0, 212, 255, 0.1)",
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 20,
+    gap: 6,
   },
-  rewardsPreviewButtonText: {
-    fontSize: 14,
-    color: "#00D4FF",
+  activeMetaText: {
+    color: "#111827",
+    fontSize: 11,
+    fontWeight: "700",
+  },
+  trackRow: {
+    minHeight: 60,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 13,
+    backgroundColor: "#FFFFFF",
+  },
+  trackTitle: {
+    color: "#050505",
+    fontSize: 13,
+    fontWeight: "800",
+    marginBottom: 3,
+  },
+  trackSubtitle: {
+    color: "#6B7280",
+    fontSize: 11,
     fontWeight: "500",
   },
-
-  // Bottom Nav
-  bottomNavWrapper: {
-    position: "absolute",
-    bottom: 24,
-    left: 16,
-    right: 16,
+  emptyWashContent: {
+    flex: 1,
+    minHeight: 198,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 10,
   },
-  bottomNav: {
-    borderRadius: 24,
-    overflow: "hidden",
-    position: "relative",
+  emptyWashIcon: {
+    width: 86,
+    height: 70,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 9,
   },
-  bottomNavBg: {
+  sparkleOne: {
     position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: "rgba(0, 0, 0, 0.6)",
+    top: 1,
+    left: 14,
+  },
+  sparkleTwo: {
+    position: "absolute",
+    top: 14,
+    right: 14,
+  },
+  emptyWashTitle: {
+    color: "#050505",
+    fontSize: 17,
+    fontWeight: "800",
+    marginBottom: 8,
+  },
+  emptyWashSubtitle: {
+    width: 190,
+    color: "#6B7280",
+    fontSize: 12,
+    fontWeight: "500",
+    lineHeight: 18,
+    textAlign: "center",
+    marginBottom: 16,
+  },
+  primaryButton: {
+    minHeight: 38,
+    borderRadius: 8,
+    backgroundColor: "#050505",
+    paddingHorizontal: 18,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  primaryButtonText: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontWeight: "800",
+  },
+  quickSection: {
+    marginBottom: 20,
+  },
+  sectionLabel: {
+    color: "#111827",
+    fontSize: 10,
+    fontWeight: "800",
+    letterSpacing: 1.5,
+    textTransform: "uppercase",
+    marginBottom: 11,
+  },
+  quickGrid: {
+    flexDirection: "row",
+    gap: 9,
+  },
+  quickTile: {
+    flex: 1,
+    minHeight: 76,
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.1)",
+    borderColor: "#E5E7EB",
+    backgroundColor: "#FFFFFF",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 6,
   },
-  bottomNavContent: {
+  quickIconBox: {
+    width: 28,
+    height: 28,
+    borderRadius: 9,
+    backgroundColor: "#F3F4F6",
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 8,
+  },
+  quickLabel: {
+    color: "#111827",
+    fontSize: 10,
+    fontWeight: "700",
+    textAlign: "center",
+  },
+  promoCard: {
+    minHeight: 136,
+    borderRadius: 18,
+    overflow: "hidden",
+    backgroundColor: "#050505",
+    flexDirection: "row",
+    marginBottom: 18,
+  },
+  promoText: {
+    flex: 1,
+    padding: 16,
+    justifyContent: "center",
+  },
+  promoTitle: {
+    color: "#FFFFFF",
+    fontSize: 17,
+    fontWeight: "800",
+    lineHeight: 22,
+    marginBottom: 7,
+  },
+  promoSubtitle: {
+    color: "#D1D5DB",
+    fontSize: 11,
+    fontWeight: "500",
+    lineHeight: 16,
+    marginBottom: 13,
+  },
+  promoButton: {
+    alignSelf: "flex-start",
+    minHeight: 32,
+    borderRadius: 8,
+    backgroundColor: "#FFFFFF",
+    paddingHorizontal: 14,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  promoButtonText: {
+    color: "#050505",
+    fontSize: 11,
+    fontWeight: "800",
+  },
+  promoVisual: {
+    width: 124,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  promoGlow: {
+    position: "absolute",
+    width: 140,
+    height: 140,
+    borderRadius: 70,
+    backgroundColor: "rgba(255, 255, 255, 0.14)",
+    right: -52,
+    bottom: -48,
+  },
+  summaryRow: {
+    minHeight: 72,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
+    backgroundColor: "#FFFFFF",
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 10,
+  },
+  summaryBlock: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 6,
+  },
+  summaryValue: {
+    color: "#050505",
+    fontSize: 14,
+    fontWeight: "800",
+    textAlign: "center",
+  },
+  summaryLabel: {
+    color: "#6B7280",
+    fontSize: 10,
+    fontWeight: "700",
+    marginTop: 4,
+    textAlign: "center",
+  },
+  summaryDivider: {
+    width: 1,
+    height: 40,
+    backgroundColor: "#E5E7EB",
+  },
+  navShell: {
+    position: "absolute",
+    left: 12,
+    right: 12,
+    bottom: 18,
+  },
+  navBar: {
+    minHeight: 76,
+    borderRadius: 30,
+    borderWidth: 1,
+    borderColor: "#111827",
+    backgroundColor: "#FFFFFF",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 10,
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.12,
+    shadowRadius: 18,
+    elevation: 8,
+  },
+  navSide: {
+    flex: 1,
     flexDirection: "row",
     justifyContent: "space-around",
-    alignItems: "center",
-    paddingVertical: 16,
-    paddingHorizontal: 8,
+  },
+  navGap: {
+    width: 70,
   },
   navItem: {
-    position: "relative",
+    width: 58,
+    height: 58,
     alignItems: "center",
     justifyContent: "center",
     gap: 4,
   },
-  activeTabBg: {
-    position: "absolute",
-    top: -12,
-    left: -12,
-    right: -12,
-    bottom: -12,
-    backgroundColor: "rgba(0, 212, 255, 0.2)",
-    borderWidth: 1,
-    borderColor: "rgba(0, 212, 255, 0.3)",
-    borderRadius: 16,
-    zIndex: -1,
-  },
-  navIcon: {
-    zIndex: 10,
-  },
   navLabel: {
-    fontSize: 11,
-    color: "#9ca3af",
-    zIndex: 10,
+    color: "#6B7280",
+    fontSize: 9,
+    fontWeight: "700",
   },
   navLabelActive: {
-    color: "#00D4FF",
-    fontWeight: "600",
+    color: "#050505",
+    fontWeight: "800",
   },
-  notificationBadge: {
+  floatingBookButton: {
     position: "absolute",
-    top: -6,
-    right: -8,
-    backgroundColor: "#ef4444",
-    borderRadius: 10,
-    minWidth: 20,
-    height: 20,
+    left: "50%",
+    top: -17,
+    width: 62,
+    height: 62,
+    marginLeft: -31,
+    borderRadius: 31,
+    borderWidth: 4,
+    borderColor: "#FFFFFF",
+    backgroundColor: "#050505",
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 6,
-    zIndex: 20,
-    borderWidth: 2,
-    borderColor: "#0a0a0a",
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.2,
+    shadowRadius: 14,
+    elevation: 10,
   },
-  notificationBadgeText: {
-    color: "#ffffff",
-    fontSize: 11,
-    fontWeight: "700",
-  },
-
-  // Bottom Sheet Modal
   modalOverlay: {
     flex: 1,
-    backgroundColor: "rgba(0,0,0,0.7)",
+    backgroundColor: "rgba(0, 0, 0, 0.28)",
     justifyContent: "flex-end",
   },
-  bottomSheetContent: {
-    backgroundColor: "#1f2937",
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    padding: 24,
-    paddingBottom: 40,
+  bottomSheet: {
+    backgroundColor: "#FFFFFF",
+    borderTopLeftRadius: 26,
+    borderTopRightRadius: 26,
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    paddingBottom: 34,
   },
-  bottomSheetHandle: {
+  sheetHandle: {
     width: 40,
     height: 4,
-    backgroundColor: "#4b5563",
     borderRadius: 2,
+    backgroundColor: "#D1D5DB",
     alignSelf: "center",
-    marginBottom: 20,
+    marginBottom: 18,
   },
-  bottomSheetTitle: {
-    fontSize: 20,
-    fontWeight: "700",
-    color: "#ffffff",
-    marginBottom: 20,
+  sheetTitle: {
+    color: "#050505",
+    fontSize: 18,
+    fontWeight: "800",
     textAlign: "center",
+    marginBottom: 16,
   },
-  bottomSheetCard: {
+  sheetOption: {
+    minHeight: 76,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
+    backgroundColor: "#FFFFFF",
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "rgba(255,255,255,0.1)",
-    borderRadius: 16,
-    padding: 16,
-    marginBottom: 12,
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.2)",
+    padding: 14,
+    marginBottom: 10,
   },
-  bottomSheetCardDisabled: {
-    opacity: 0.5,
-    backgroundColor: "rgba(255,255,255,0.05)",
+  sheetDisabled: {
+    opacity: 0.52,
   },
-  bottomSheetIconWrapper: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: "rgba(255,215,0,0.2)",
+  sheetIconGold: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: "rgba(255, 215, 0, 0.16)",
     alignItems: "center",
     justifyContent: "center",
-    marginRight: 16,
+    marginRight: 13,
   },
-  bottomSheetCardContent: {
+  sheetIconBlue: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: "rgba(39, 110, 241, 0.08)",
+    alignItems: "center",
+    justifyContent: "center",
+    marginRight: 13,
+  },
+  sheetOptionText: {
     flex: 1,
   },
-  bottomSheetCardTitle: {
-    fontSize: 18,
-    fontWeight: "700",
-    color: "#ffffff",
+  sheetOptionTitle: {
+    color: "#050505",
+    fontSize: 15,
+    fontWeight: "800",
     marginBottom: 4,
   },
-  bottomSheetCardTitleDisabled: {
-    color: "#6b7280",
+  sheetDisabledText: {
+    color: "#6B7280",
   },
-  bottomSheetCardSubtitle: {
-    fontSize: 13,
-    color: "#9ca3af",
+  sheetOptionSubtitle: {
+    color: "#6B7280",
+    fontSize: 12,
+    fontWeight: "500",
   },
 });

@@ -1,0 +1,24 @@
+# dependencies are installed by EAS
+node_modules/
+
+# Expo/local state
+.expo/
+dist/
+web-build/
+
+# Native build output must be regenerated on the EAS Linux builder.
+**/build/
+**/.gradle/
+**/.cxx/
+android/build/
+android/.gradle/
+android/app/build/
+android/local.properties
+android/.cxx/
+ios/build/
+
+# Logs and local artifacts
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+*.log

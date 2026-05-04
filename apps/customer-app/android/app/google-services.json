@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "381216544992",
+    "project_id": "washnow-4fd47",
+    "storage_bucket": "washnow-4fd47.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:381216544992:android:7cd028238a8ddcdd165885",
+        "android_client_info": {
+          "package_name": "com.geraldo_win.WashNow"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBRo2nHRt9xhSu0XxWP24KcLrEiIjR8lrk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

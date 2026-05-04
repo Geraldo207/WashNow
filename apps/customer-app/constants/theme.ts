@@ -1,0 +1,155 @@
+const primitiveColors = {
+  white: "#FFFFFF",
+  black: "#000000",
+  ink: "#111827",
+  slate: "#4B5563",
+  muted: "#6B7280",
+  mutedDark: "#9CA3AF",
+  line: "#111827",
+  softLine: "#E5E7EB",
+  disabled: "#D1D5DB",
+  blue: "#276EF1",
+  gold: "#FFD700",
+  error: "#EF4444",
+  errorSurface: "#FEE2E2",
+  transparentBlack06: "rgba(0, 0, 0, 0.06)",
+  transparentBlack08: "rgba(0, 0, 0, 0.08)",
+  transparentBlack30: "rgba(0, 0, 0, 0.3)",
+  transparentBlue08: "rgba(39, 110, 241, 0.08)",
+  transparentGold16: "rgba(255, 215, 0, 0.16)",
+  transparentError12: "rgba(239, 68, 68, 0.12)",
+} as const;
+
+export const Palette = {
+  white: primitiveColors.white,
+  black: primitiveColors.black,
+  ink: primitiveColors.ink,
+  slate: primitiveColors.slate,
+  muted: primitiveColors.muted,
+  mutedDark: primitiveColors.mutedDark,
+  line: primitiveColors.line,
+  softLine: primitiveColors.softLine,
+  surface: primitiveColors.white,
+  pressed: "#1F2937",
+  disabled: primitiveColors.disabled,
+  accent: primitiveColors.blue,
+  rating: primitiveColors.gold,
+  error: primitiveColors.error,
+  errorSurface: primitiveColors.errorSurface,
+} as const;
+
+export const BrandColors = {
+  primary: primitiveColors.black,
+  primaryText: primitiveColors.white,
+  accent: primitiveColors.blue,
+  reward: primitiveColors.gold,
+  canvas: primitiveColors.white,
+  surface: primitiveColors.white,
+  text: primitiveColors.black,
+  textMuted: primitiveColors.muted,
+  textSubtle: primitiveColors.slate,
+  border: primitiveColors.black,
+  borderSoft: primitiveColors.softLine,
+  disabled: primitiveColors.disabled,
+  danger: primitiveColors.error,
+} as const;
+
+export const BookingColors = {
+  mobile: primitiveColors.gold,
+  mobileSurface: primitiveColors.transparentGold16,
+  bay: primitiveColors.blue,
+  baySurface: primitiveColors.transparentBlue08,
+  active: primitiveColors.black,
+  pending: primitiveColors.muted,
+  error: primitiveColors.error,
+  errorSurface: primitiveColors.transparentError12,
+} as const;
+
+export const AppTheme = {
+  colors: {
+    ...BrandColors,
+    primitive: primitiveColors,
+    overlay: {
+      faint: primitiveColors.transparentBlack06,
+      light: primitiveColors.transparentBlack08,
+      medium: primitiveColors.transparentBlack30,
+    },
+    input: {
+      background: primitiveColors.white,
+      border: primitiveColors.black,
+      placeholder: primitiveColors.muted,
+      text: primitiveColors.black,
+    },
+    button: {
+      primaryBackground: primitiveColors.black,
+      primaryText: primitiveColors.white,
+      secondaryBackground: primitiveColors.white,
+      secondaryText: primitiveColors.black,
+      disabledBackground: primitiveColors.disabled,
+      disabledText: primitiveColors.muted,
+    },
+    booking: BookingColors,
+  },
+  spacing: {
+    xs: 4,
+    sm: 8,
+    md: 12,
+    lg: 16,
+    xl: 20,
+    "2xl": 24,
+    "3xl": 32,
+    "4xl": 40,
+  },
+  radii: {
+    sm: 8,
+    md: 10,
+    lg: 12,
+    xl: 16,
+    pill: 999,
+    round: 999,
+  },
+  typography: {
+    weights: {
+      regular: "400",
+      medium: "500",
+      semibold: "600",
+      bold: "700",
+      heavy: "800",
+    },
+  },
+  shadows: {
+    button: {
+      shadowColor: primitiveColors.black,
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: 0.3,
+      shadowRadius: 8,
+      elevation: 6,
+    },
+    card: {
+      shadowColor: primitiveColors.black,
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: 0.12,
+      shadowRadius: 10,
+      elevation: 4,
+    },
+  },
+} as const;
+
+export const Colors = {
+  light: {
+    text: AppTheme.colors.text,
+    background: AppTheme.colors.canvas,
+    tint: AppTheme.colors.accent,
+    icon: AppTheme.colors.primitive.ink,
+    tabIconDefault: AppTheme.colors.textMuted,
+    tabIconSelected: AppTheme.colors.primary,
+  },
+  dark: {
+    text: AppTheme.colors.primaryText,
+    background: AppTheme.colors.primary,
+    tint: AppTheme.colors.accent,
+    icon: AppTheme.colors.primaryText,
+    tabIconDefault: AppTheme.colors.primitive.mutedDark,
+    tabIconSelected: AppTheme.colors.primaryText,
+  },
+} as const;
